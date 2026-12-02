@@ -125,6 +125,25 @@ val byPath: Map<Screen, Page> = ScreenCollector.collectAsMap()   // 同じキー
 
 - `collectAsMap` のキーの重複は、書かれた引数どうしをコンパイル時に比べる（リテラルと const val、`[…]` と `arrayOf(…)`、別モジュールのアイテムとの組も同じ値なら重複）。引数を省略したもの（デフォルト値）と、同じ値を明示したものはコンパイル時には見分けられず、実行時に `IllegalStateException` になる。
 
+## 他の compiler plugin から使う（実験的）
+
+別の compiler plugin が「集めてから処理する」ときにも、同じ収集機構を使えます。
+
+1. 集める側が `@CollectorFor<X> object XCollector : Collector<T>` を用意する（plugin が生成するか、利用者が書く）。
+2. その plugin の IR 拡張で `CollectedItems(pluginContext.finderForSource(file)).of(collectorClassId)` を呼ぶと、FQN 順の `CollectedItem` が返る。
+3. `item.access(builder, T)` が、その宣言（private や別モジュールのものも）を T として取り出す式を返す。
+
+```kotlin
+@OptIn(ExperimentalCollectorCompilerApi::class)
+val items = CollectedItems(pluginContext.finderForSource(file)).of(routesCollector)
+val list = items.map { it.access(builder, routeType) }
+```
+
+- API は `me.tbsten.collector.compiler.api`（collector-compiler 内）。Kotlin のコンパイラ API に依存するため、対応する Kotlin 版（2.4.21）でのみ保証し、リリースごとに変わりうる。
+- `finderForSource` を必ず渡すこと。インクリメンタルビルドの lookup はそれで記録される。
+- plugin の順序は問わない（holder は FIR で宣言済み）。ただし `collectAsList()` の呼び出しを生成する形で使うなら、その plugin を Collector より前に走らせる（`-Xcompiler-plugin-order`）。
+- FIR の生成フェーズで項目を読む用途は未対応。
+
 ## 制約
 
 - **アイテムを含むモジュールから Collector が見えている必要がある。** Collector が見えないモジュールのアイテムは集められない。自前のアノテーションなら、Collector を同じファイルに置けば必ず見える。
